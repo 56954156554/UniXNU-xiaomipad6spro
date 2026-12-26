@@ -57,6 +57,7 @@ jobs:
       - name: Build EDK II TianoCompress
         run: |
           git clone --depth 1 https://github.com/tianocore/edk2.git "$WORKDIR/tools/edk2-tiano"
+          git -C "$WORKDIR/tools/edk2-tiano" submodule update --init --depth 1 -- BaseTools/Source/C/BrotliCompress/brotli
           make -C "$WORKDIR/tools/edk2-tiano/BaseTools/Source/C" -j "$(nproc)"
           cp "$WORKDIR/tools/edk2-tiano/BaseTools/Source/C/bin/TianoCompress" "$WORKDIR/bin/TianoCompress"
           TianoCompress -? || true
