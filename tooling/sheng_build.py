@@ -245,6 +245,7 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         if not (dst / ".git").exists():
             subprocess.run(["git", "clone", "--recurse-submodules", url, str(dst)], check=True)
         subprocess.run(["git", "-C", str(dst), "fetch", "--all", "--tags"], check=True)
+        subprocess.run(["git", "-C", str(dst), "fetch", "--depth", "1", "origin", commit], check=True)
         subprocess.run(["git", "-C", str(dst), "checkout", commit], check=True)
         subprocess.run(["git", "-C", str(dst), "submodule", "update", "--init", "--recursive"], check=True)
     return 0
