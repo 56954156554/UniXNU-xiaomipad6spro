@@ -1,0 +1,100 @@
+name: Linux zero-macOS toolchain verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "quick = deps/tests/pinned fetch/config; toolchain = also build XNU Clang + ld64-956.6 and re-run doctor"
+        type: choice
+        options: ["quick", "toolchain"]
+        default: "quick"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      WORKDIR: ${{ github.workspace }}/build
+      UNIXNU_TOOLCHAIN: /opt/unixnu-linux
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+
+      - name: Install Linux host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config curl unzip ca-certificates \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            mtools device-tree-compiler zstd libssl-dev \
+            meson ninja-build clang lld-24 python3 git liblzma-dev \
+            libxml2-dev uuid-dev
+          if ! command -v lzfse >/dev/null 2>&1; then
+            sudo apt-get install -y lzfse || true
+          fi
+          if ! command -v lzfse >/dev/null 2>&1; then
+            git clone --depth 1 https://github.com/lzfse/lzfse.git "$RUNNER_TEMP/lzfse-src"
+            cmake -S "$RUNNER_TEMP/lzfse-src" -B "$RUNNER_TEMP/lzfse-build" -DCMAKE_BUILD_TYPE=Release
+            cmake --build "$RUNNER_TEMP/lzfse-build" -j "$(nproc)"
+            sudo cp "$RUNNER_TEMP/lzfse-build/bin/lzfse" /usr/local/bin/ || \
+            sudo find "$RUNNER_TEMP/lzfse-build" -name lzfse -type f -exec cp {} /usr/local/bin/ \;
+          fi
+          mkdir -p "$WORKDIR/bin"
+          echo "$WORKDIR/bin" >> "$GITHUB_PATH"
+
+      - name: Install blacktop/ipsw (>= 3.1.500, Linux aea decryption)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ipsw.tar.gz" \
+            https://github.com/blacktop/ipsw/releases/download/v3.1.763/ipsw_3.1.763_linux_x86_64.tar.gz
+          tar -xzf "$RUNNER_TEMP/ipsw.tar.gz" -C "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/ipsw" /usr/local/bin/ipsw
+          ipsw version || ipsw --version
+
+      - name: Build EDK II TianoCompress
+        run: |
+          git clone --depth 1 https://github.com/tianocore/edk2.git "$WORKDIR/tools/edk2-tiano"
+          make -C "$WORKDIR/tools/edk2-tiano/BaseTools/Source/C" -j "$(nproc)"
+          cp "$WORKDIR/tools/edk2-tiano/BaseTools/Source/C/bin/TianoCompress" "$WORKDIR/bin/TianoCompress"
+          TianoCompress -? || true
+
+      - name: Run upstream unit, privacy, C ASan/UBSan and AArch64 selector tests
+        run: |
+          ./sheng-build test --c-tests
+          make -C firmware/selector
+          test -s firmware/selector/build/selector.bin
+          echo "selector.bin: $(stat -c%s firmware/selector/build/selector.bin) bytes"
+
+      - name: Inspect doctor prerequisites (before custom toolchain)
+        continue-on-error: true
+        run: |
+          ./sheng-build doctor || true
+
+      - name: Validate 12 GiB / triboot device config
+        run: |
+          ./sheng-build config init --random-identity --ram-gb 12 --storage-mode triboot --dry-run
+          ./sheng-build config validate --ram-gb 12 --storage-mode triboot
+          ./sheng-build config resolve --ram-gb 12 --storage-mode triboot --out-dir "$WORKDIR/out/resolved"
+
+      - name: Fetch pinned upstream repositories (pins.toml)
+        run: |
+          ./sheng-build fetch --workdir "$WORKDIR"
+          for d in UniXNU UniXNU-sheng uefi-sheng; do
+            echo "=== $d ==="
+            git -C "$WORKDIR/src/$d" rev-parse HEAD
+          done
+
+      - name: Build XNU Clang + cctools-port ld64-956.6 (toolchain mode only)
+        if: inputs.mode == 'toolchain'
+        run: |
+          ./sheng-build setup-toolchain
+          "$UNIXNU_TOOLCHAIN/CommandLineTools/usr/bin/ld" -v 2>&1 | grep -q "ld64-956.6"
+          echo "ld64-956.6 verified"
+
+      - name: Final doctor check (toolchain mode only)
+        if: inputs.mode == 'toolchain'
+        run: |
+          ./sheng-build doctor
