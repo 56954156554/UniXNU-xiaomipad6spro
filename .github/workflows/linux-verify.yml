@@ -31,7 +31,7 @@ jobs:
             build-essential cmake pkg-config curl unzip ca-certificates \
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
             mtools device-tree-compiler zstd libssl-dev \
-            meson ninja-build clang lld-24 python3 git liblzma-dev \
+            meson ninja-build clang lld python3 git liblzma-dev \
             libxml2-dev uuid-dev
           if ! command -v lzfse >/dev/null 2>&1; then
             sudo apt-get install -y lzfse || true
